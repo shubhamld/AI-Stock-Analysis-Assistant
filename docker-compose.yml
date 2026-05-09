@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: stock_assistant
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  stock_assistant:
+    build:
+      dockerfile: Dockerfile
+    ports:
+      - "8888:8888"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/stock_assistant
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXPIRY_DAYS: ${JWT_EXPIRY_DAYS:-7}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      MESSAGES_TO_KEEP: ${MESSAGES_TO_KEEP:-5}
+      SUMMARIZE_EVERY_N_CALLS: ${SUMMARIZE_EVERY_N_CALLS:-10}
+      STREAM_TIMEOUT_SECONDS: ${STREAM_TIMEOUT_SECONDS:-60}
+      RATE_LIMIT: ${RATE_LIMIT:-10/minute}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:5173"]}
+      DEBUG: ${DEBUG:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8888/health/live || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  postgres_data:

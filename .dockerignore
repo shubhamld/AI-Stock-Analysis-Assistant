@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+tests/
+.env
+*.log
+graph.png
+run.py
+README.md
+.dockerignore
