@@ -1,6 +1,6 @@
-# AI Stock Analysis Assistant — Backend
+# AI Stock Analysis Assistant
 
-A FastAPI + LangGraph backend that provides a streaming AI stock analysis agent with persistent conversation history.
+A production-grade FastAPI + LangGraph backend that provides a streaming AI stock analysis agent with persistent conversation history. Ask questions about stock prices, historical data, balance sheets, and news — the agent fetches live data via yfinance and maintains full conversation context across sessions.
 
 ## Tech Stack
 
@@ -11,16 +11,16 @@ A FastAPI + LangGraph backend that provides a streaming AI stock analysis agent 
 | Tools | yfinance (prices, balance sheets, news) |
 | State | PostgreSQL via `langgraph-checkpoint-postgres` |
 | Auth | JWT (python-jose) |
+| Package Manager | uv |
 
 ## Project Structure
 
 ```
-backend/
 ├── app/
 │   ├── agent/
-│   │   ├── agent.py        # LangGraph graph definition
+│   │   ├── agent.py        # LangGraph graph definition + tool binding
 │   │   ├── nodes.py        # call_model, maybe_summarize, route_after_model
-│   │   ├── tools.py        # yfinance tool wrappers
+│   │   ├── tools.py        # yfinance tool wrappers (price, history, balance sheet, news)
 │   │   ├── state.py        # LangGraph State TypedDict
 │   │   └── prompts.py      # System and summary prompts
 │   ├── api/
@@ -31,24 +31,27 @@ backend/
 │   │   │   ├── health.py   # GET /health/live, /health/ready
 │   │   │   └── internal.py # GET /internal/graph, /internal/graph.png
 │   │   ├── deps.py         # JWT verify_session dependency
-│   │   └── limiter.py      # slowapi rate limiter setup
+│   │   └── limiter.py      # Per-user rate limiter (slowapi)
 │   ├── schemas/
-│   │   └── chat.py         # Request/response Pydantic models
+│   │   └── chat.py         # Request/response Pydantic models + input validation
 │   ├── config.py           # Pydantic settings (reads from .env)
-│   ├── database.py         # PostgreSQL connection pool + checkpointer
+│   ├── database.py         # PostgreSQL connection pool + LangGraph checkpointer
 │   ├── logger.py           # JSON structured logger with rotation
-│   └── main.py             # FastAPI app factory, middleware, routers
+│   └── main.py             # FastAPI app, middleware, routers
 ├── tests/
 │   ├── test_api.py         # API integration tests
 │   ├── test_nodes.py       # Agent node unit tests
 │   ├── test_tools.py       # Tool unit tests (mocked yfinance)
 │   └── test_schemas.py     # Input validation tests
-├── run.py                  # Dev entrypoint (local only)
-├── .env.example            # Environment variable template
-└── pyproject.toml
+├── Dockerfile
+├── docker-compose.yml      # Includes PostgreSQL service
+├── run.py                  # Local dev entrypoint only
+└── .env.example
 ```
 
-## Setup
+## Quick Start
+
+**Prerequisites:** Python 3.12+, uv, PostgreSQL (or Docker)
 
 **1. Install dependencies:**
 ```bash
@@ -66,49 +69,58 @@ cp .env.example .env
 uv run python run.py
 ```
 
-Or with uvicorn directly:
-```bash
-uv run uvicorn app.main:app --reload --port 8888
-```
-
 **4. Run tests:**
 ```bash
 uv run pytest tests/ -v
 ```
 
+**5. View API docs:**
+
+Open `http://localhost:8888/docs`
+
+## Docker
+
+**Run with Docker Compose (PostgreSQL included):**
+```bash
+cp .env.example .env
+# Fill in GEMINI_API_KEY and JWT_SECRET
+# DATABASE_URL is not needed — docker-compose sets it automatically
+
+docker compose up --build
+```
+
+**Build standalone:**
+```bash
+docker build -t stock-assistant .
+docker run -p 8888:8888 --env-file .env stock-assistant
+```
+
 ## Environment Variables
 
-See `.env.example` for the full list. Required:
-
-| Variable | Description |
-|----------|-------------|
-| `GEMINI_API_KEY` | Google Gemini API key |
-| `DATABASE_URL` | PostgreSQL connection string |
-| `JWT_SECRET` | Secret for signing JWT tokens (min 32 chars) |
-
-Optional (with defaults):
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model name |
-| `MESSAGES_TO_KEEP` | `5` | Messages sent to LLM when not using summary |
-| `SUMMARIZE_EVERY_N_CALLS` | `10` | Model calls between summary generations |
-| `STREAM_TIMEOUT_SECONDS` | `60` | Max seconds for a streaming response |
-| `RATE_LIMIT` | `10/minute` | Per-user rate limit on /api/chat (falls back to IP for unauthenticated requests) |
-| `DEBUG` | `false` | Enables LangChain verbose logging |
+| Variable | Required | Default | Description |
+|----------|----------|---------|-------------|
+| `GEMINI_API_KEY` | Yes | — | Google Gemini API key |
+| `DATABASE_URL` | Yes | — | PostgreSQL connection string (not needed with docker-compose) |
+| `JWT_SECRET` | Yes | — | JWT signing secret (min 32 chars) |
+| `GEMINI_MODEL` | No | `gemini-2.5-flash` | Gemini model name |
+| `MESSAGES_TO_KEEP` | No | `5` | Messages sent to LLM when not using summary |
+| `SUMMARIZE_EVERY_N_CALLS` | No | `10` | Model calls between summary generations |
+| `STREAM_TIMEOUT_SECONDS` | No | `60` | Max streaming response duration |
+| `RATE_LIMIT` | No | `10/minute` | Per-user rate limit on /api/chat |
+| `JWT_EXPIRY_DAYS` | No | `7` | JWT token lifetime |
+| `DEBUG` | No | `false` | Enables LangChain verbose logging |
 
 ## API Endpoints
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | `POST` | `/api/session` | — | Create a JWT session token |
-| `POST` | `/api/chat` | JWT | Stream a chat response |
-| `GET` | `/api/thread/{threadId}` | JWT | Get paginated checkpoint history |
-| `GET` | `/api/thread/{threadId}/message-count` | JWT | Get message count for a thread |
+| `POST` | `/api/chat` | JWT | Stream a chat response. Body: `{prompt, threadId, use_summary}` |
+| `GET` | `/api/thread/{threadId}` | JWT | Paginated checkpoint history. Query: `?limit=50&offset=0` |
+| `GET` | `/api/thread/{threadId}/message-count` | JWT | Message count for a thread |
 | `GET` | `/health/live` | — | Liveness probe (always 200) |
-| `GET` | `/health/ready` | — | Readiness probe (checks DB) |
+| `GET` | `/health/ready` | — | Readiness probe (checks DB connectivity) |
 | `GET` | `/internal/graph` | JWT | Agent graph as Mermaid text |
-| `GET` | `/internal/graph.png` | JWT | Agent graph rendered as PNG |
 
 ## Agent Architecture
 
@@ -117,52 +129,24 @@ START → call_model → [tool_calls?] → tools → call_model (loop)
                    → [no tool_calls] → maybe_summarize → END
 ```
 
-- **`call_model`**: Trims message history in-memory before LLM call. If `use_summary=true` and a summary exists, sends only `system + summary + latest prompt` instead of full history.
-- **`maybe_summarize`**: Triggers every `SUMMARIZE_EVERY_N_CALLS` model invocations. Generates a rolling summary by extending the previous summary with the latest messages — keeping summarization input bounded regardless of conversation length.
-- Full message history is always preserved in PostgreSQL. No messages are ever deleted from checkpoints.
+**`call_model`** — calls Gemini with tools bound. If `use_summary=true` and a summary exists, sends only `system + summary + latest prompt` keeping LLM context bounded. Otherwise sends the last N trimmed messages.
 
-## Authentication & Token Refresh
+**`maybe_summarize`** — triggers every `SUMMARIZE_EVERY_N_CALLS` model invocations. Extends the previous summary with the latest messages rather than re-summarizing the full history — keeps summarization input bounded regardless of conversation length.
 
-The backend uses stateless JWT tokens. `POST /api/session` issues a new token valid for `JWT_EXPIRY_DAYS` (default 7 days) — no credentials required.
+**State persistence** — full message history is always preserved in PostgreSQL via LangGraph checkpointing. Messages are stored as incremental writes and reconstructed on load — no duplication, no deletions.
 
-**Frontend integration pattern:**
+## Authentication
 
-1. On app load, call `POST /api/session` and store the token in `localStorage`
-2. Attach it to every request: `Authorization: Bearer <token>`
-3. On any `401` response, silently call `POST /api/session` again, store the new token, and retry the original request
+`POST /api/session` issues a stateless JWT valid for `JWT_EXPIRY_DAYS`. No credentials required — the token identifies the session, not a user account.
 
-This means users never see an expiry prompt — the FE handles renewal transparently.
+**Frontend pattern:** store token in `localStorage`, attach as `Authorization: Bearer <token>` on every request. On `401`, silently call `/api/session` again and retry — users never see an expiry prompt.
 
-Rate limiting is per `user_id` (the `sub` claim in the JWT), so each session token has its own independent bucket. Unauthenticated requests fall back to IP-based limiting.
-
----
-
-## Docker
-
-**Run with Docker Compose (includes PostgreSQL):**
-```bash
-# From the AI Stock Analysis Assistant/ directory
-cp backend/.env.example backend/.env
-# Fill in GEMINI_API_KEY and JWT_SECRET in backend/.env
-
-docker compose up --build
-```
-
-The `DATABASE_URL` is overridden by docker-compose to point at the `db` service — you don't need to set it in `.env` when using compose.
-
-**Build the image standalone:**
-```bash
-cd backend
-docker build -t stock-assistant-backend .
-docker run -p 8888:8888 --env-file .env stock-assistant-backend
-```
+Rate limiting is per session token (`sub` claim), so each token has its own independent bucket.
 
 ## Production Deployment
-
-Point directly at `app.main:app` — do not use `run.py`:
 
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8888 --workers 4
 ```
 
-`run.py` is a local dev convenience only. In production, use the Docker image or point a process manager (gunicorn, supervisor) at `app.main:app`.
+`run.py` is for local development only. In production use the Docker image or point directly at `app.main:app`.
