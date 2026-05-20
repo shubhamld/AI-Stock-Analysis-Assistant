@@ -3,6 +3,8 @@ from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
 from datetime import datetime, timezone, timedelta
 from jose import jwt
+import app.config as cfg
+from app.main import app
 
 
 JWT_SECRET = "test-secret-key-long-enough-32ch"
@@ -20,8 +22,6 @@ def app_client():
          patch("app.database.checkpointer") as mock_cp, \
          patch("app.agent.agent.ChatGoogleGenerativeAI"), \
          patch("app.agent.agent.StateGraph"):
-        import importlib
-        import app.config as cfg
         cfg.settings.jwt_secret = JWT_SECRET
         cfg.settings.gemini_api_key = "test"
         cfg.settings.database_url = "postgresql://test:test@localhost/test"
@@ -29,7 +29,6 @@ def app_client():
         mock_pool.__enter__ = MagicMock(return_value=mock_pool)
         mock_pool.__exit__ = MagicMock(return_value=False)
 
-        from app.main import app
         with TestClient(app, raise_server_exceptions=False) as c:
             yield c
 

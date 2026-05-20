@@ -1,6 +1,8 @@
 import pytest
 from unittest.mock import MagicMock, patch
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
+from app.agent.nodes import call_model, maybe_summarize, route_after_model
+from app.agent.prompts import UPDATE_SUMMARY_PROMPT
 
 
 def make_state(messages=None, summary="", model_call_count=0, last_summary_model_call_count=0):
@@ -22,8 +24,6 @@ def make_config(use_summary=True, thread_id="test-thread"):
 @patch("app.agent.agent.model")
 def test_call_model_trimmed_path(mock_model):
     mock_model.invoke.return_value = AIMessage("AAPL is at $210")
-    from app.agent.nodes import call_model
-
     state = make_state(messages=[HumanMessage(f"msg {i}") for i in range(10)])
     config = make_config(use_summary=False)
     result = call_model(state, config)
@@ -37,8 +37,6 @@ def test_call_model_trimmed_path(mock_model):
 @patch("app.agent.agent.model")
 def test_call_model_summary_path(mock_model):
     mock_model.invoke.return_value = AIMessage("MSFT was higher")
-    from app.agent.nodes import call_model
-
     state = make_state(
         messages=[HumanMessage("Which was higher?"), AIMessage("AAPL was $210"), HumanMessage("And MSFT?")],
         summary="User discussed AAPL at $210 and MSFT at $415.",
@@ -59,8 +57,6 @@ def test_call_model_summary_path(mock_model):
 @patch("app.agent.agent.model")
 def test_call_model_increments_count(mock_model):
     mock_model.invoke.return_value = AIMessage("response")
-    from app.agent.nodes import call_model
-
     state = make_state(model_call_count=5)
     result = call_model(state, make_config())
     assert result["model_call_count"] == 6
@@ -69,8 +65,6 @@ def test_call_model_increments_count(mock_model):
 @patch("app.agent.agent.model")
 def test_call_model_handles_none_count(mock_model):
     mock_model.invoke.return_value = AIMessage("response")
-    from app.agent.nodes import call_model
-
     state = make_state()
     state["model_call_count"] = None
     result = call_model(state, make_config())
@@ -79,8 +73,6 @@ def test_call_model_handles_none_count(mock_model):
 
 @patch("app.agent.agent.model")
 def test_maybe_summarize_skips_below_threshold(mock_model):
-    from app.agent.nodes import maybe_summarize
-
     state = make_state(model_call_count=5, last_summary_model_call_count=0)
     result = maybe_summarize(state)
     assert result == {}
@@ -90,8 +82,6 @@ def test_maybe_summarize_skips_below_threshold(mock_model):
 @patch("app.agent.agent.model")
 def test_maybe_summarize_triggers_at_threshold(mock_model):
     mock_model.invoke.return_value = MagicMock(content="Summary of conversation.")
-    from app.agent.nodes import maybe_summarize
-
     state = make_state(model_call_count=10, last_summary_model_call_count=0)
     result = maybe_summarize(state)
 
@@ -102,9 +92,6 @@ def test_maybe_summarize_triggers_at_threshold(mock_model):
 @patch("app.agent.agent.model")
 def test_maybe_summarize_uses_update_prompt_when_summary_exists(mock_model):
     mock_model.invoke.return_value = MagicMock(content="Updated summary.")
-    from app.agent.nodes import maybe_summarize
-    from app.agent.prompts import UPDATE_SUMMARY_PROMPT
-
     state = make_state(
         model_call_count=20,
         last_summary_model_call_count=10,
@@ -118,15 +105,11 @@ def test_maybe_summarize_uses_update_prompt_when_summary_exists(mock_model):
 
 
 def test_route_after_model_to_tools():
-    from app.agent.nodes import route_after_model
-
     ai_msg = AIMessage("calling tool", tool_calls=[{"name": "get_stock_price", "args": {"ticker": "AAPL"}, "id": "1"}])
     state = make_state(messages=[HumanMessage("price?"), ai_msg])
     assert route_after_model(state) == "tools"
 
 
 def test_route_after_model_to_summarize():
-    from app.agent.nodes import route_after_model
-
     state = make_state(messages=[HumanMessage("price?"), AIMessage("AAPL is $210")])
     assert route_after_model(state) == "summarize"
